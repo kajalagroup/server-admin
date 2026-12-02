@@ -1,0 +1,4 @@
+#!/bin/bash
+
+echo "List of ssh logins over the last two weeks and from which IP:"
+sudo journalctl -u ssh --since "2 weeks ago" | grep "Accepted" | awk '{print $9, $11}' | sort | uniq -c | sort -rn
