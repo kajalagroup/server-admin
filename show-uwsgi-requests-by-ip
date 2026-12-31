@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# Usage: ./uwsgi_summary.sh [-n TOP] [file ...]   (.gz ok; default: uwsgi.log)
+set -euo pipefail
+
+top=20
+while getopts "n:h" o; do
+  case $o in
+    n) top=$OPTARG ;;
+    *) echo "Usage: $0 [-n TOP] [file ...]"; exit 0 ;;
+  esac
+done
+shift $((OPTIND - 1))
+[ $# -gt 0 ] || set -- uwsgi.log
+
+printf '%-39s %8s %7s %6s %6s %6s %6s %8s %8s\n' IP REQS SHARE 2xx 3xx 4xx 5xx AVG_ms MAX_ms
+gzip -cdf -- "$@" |
+awk '
+/\[pid: / && /msecs \(HTTP/ {
+  s = $0; sub(/.*\[pid: [^]]*\] /, "", s); split(s, f, " "); ip = f[1]
+  match($0, / in [0-9]+ msecs/); ms = substr($0, RSTART + 4) + 0
+  match($0, /\(HTTP\/[0-9.]+ [0-9]+/); code = substr($0, RSTART, RLENGTH); sub(/.* /, "", code)
+  n[ip]++; total++; sum[ip] += ms
+  if (ms > max[ip]) max[ip] = ms
+  c[ip, substr(code, 1, 1)]++
+}
+END {
+  for (ip in n)
+    printf "%-39s %8d %6.1f%% %6d %6d %6d %6d %8.0f %8d\n", ip, n[ip], 100 * n[ip] / total,
+      c[ip,2], c[ip,3], c[ip,4], c[ip,5], sum[ip] / n[ip], max[ip]
+}' |
+sort -k2,2nr | awk -v top="$top" 'NR <= top'
+
