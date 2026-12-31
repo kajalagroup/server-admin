@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+# Usage: sudo ./ufw-unban.sh <ip>
+set -euo pipefail
+
+die() { echo "Error: $*" >&2; exit 1; }
+
+[[ $# -eq 1 ]] || die "usage: $0 <ip>"
+[[ $EUID -eq 0 ]] || die "run as root (use sudo)"
+command -v ufw >/dev/null || die "ufw not found"
+
+ip="${1,,}"
+[[ $ip =~ ^[0-9a-f.:]+(/[0-9]+)?$ && $ip == *[.:]* ]] || die "invalid IP: $1"
+
+# Print numbers of DENY/REJECT rules that block the IP.
+# Incoming/forward rules are matched on "From", outgoing rules on "To".
+find_rules() {
+    local status
+    status=$(LC_ALL=C ufw status numbered) || die "ufw status failed"
+    awk -v ip="$ip" '
+        /^\[ *[0-9]+\]/ {
+            num = $0
+            sub(/^\[ */, "", num); sub(/\].*/, "", num)
+
+            line = tolower($0)
+            sub(/^\[ *[0-9]+\] */, "", line)
+            sub(/ *#.*/, "", line)          # drop rule comment
+
+            if (!match(line, /(deny|reject) +(in|out|fwd)/)) next
+            action = substr(line, RSTART, RLENGTH)
+            side = (action ~ /out$/) ? substr(line, 1, RSTART - 1) \
+                                     : substr(line, RSTART + RLENGTH)
+
+            n = split(side, f, " ")
+            for (i = 1; i <= n; i++)
+                if (f[i] == ip) { print num; next }
+        }
+    ' <<< "$status"
+}
+
+deleted=0
+while true; do
+    matches=$(find_rules)
+    [[ -n $matches ]] || break
+
+    # Highest number first; re-read afterwards since numbers shift
+    num=$(tail -n 1 <<< "$matches")
+    # echo "Deleting: $(LC_ALL=C ufw status numbered | grep -E "^\[ *$num\]")"
+    ufw status numbered | grep "$ip"
+    echo "ufw --force delete $num"
+    deleted=$((deleted + 1))
+    ufw --force delete "$num"
+    break
+done
+
+if (( deleted == 0 )); then
+    echo "No UFW rule blocks $ip"
+    exit 2
+fi
+echo "Removed $deleted rule(s) for $ip"
+

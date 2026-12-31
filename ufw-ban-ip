@@ -1,0 +1,12 @@
+#!/bin/bash
+
+if [ -z "$1" ]; then
+    echo "Usage: ban-ip <ip>"
+    exit 1
+fi
+
+# save whois report of the IP to be banned
+whois 84.230.243.135 > whois-$1-`date -I`.log
+
+# ban as the first rule
+sudo ufw insert 1 deny from "$1" to any
